@@ -1,0 +1,716 @@
+/*! Motor dos sites de time — agenda, marcar jogo, artilharia, história, ações sociais, informações e finanças.
+ * Este arquivo é igual para todos os times. O que muda de um time para outro fica no time.js de cada site.
+ * Melhorou algo aqui? Todos os times recebem na próxima vez que o site abrir. */
+(function(){
+'use strict';
+const TM=Object.assign({chave:'time',artigo:'o',subtitulo:'',textos:{},cores:{},fontes:{}},window.TIME||{});
+if(!TM.apelido)TM.apelido=TM.nome;
+const esc0=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fem=TM.artigo==='a';
+const TX={o:(fem?'a ':'o ')+TM.apelido,O:(fem?'A ':'O ')+TM.apelido,do:(fem?'da ':'do ')+TM.apelido};
+const XT=TM.textos||{};
+
+/* ---- design do time: cores e fontes viram variáveis do CSS ---- */
+(function tema(){
+  const C=TM.cores||{}, F=TM.fontes||{};
+  const ld=v=>Array.isArray(v)?(v.length>1?`light-dark(${v[0]},${v[1]})`:v[0]):v;
+  const fam=(f,resto)=>f?`'${String(f).replace(/'/g,'')}',${resto}`:'';
+  const vars={'--red':C.principal,'--on-red':C.sobrePrincipal,'--red2':ld(C.destaque),'--blue':ld(C.apoio),
+    '--blk':C.escura,'--on-blk':C.sobreEscura,'--fin-in':ld(C.entradas),'--fin-out':ld(C.saidas),
+    '--bg':ld(C.fundo),'--paper':ld(C.papel),'--ink':ld(C.texto),'--muted':ld(C.textoFraco),'--line':ld(C.linha),
+    '--f-titulo':fam(F.titulo,'Impact,sans-serif'),'--f-texto':fam(F.texto,'system-ui,sans-serif'),
+    '--caixa-titulo':F.maiusculas===false?'none':''};
+  const decl=Object.entries(vars).filter(([,v])=>v).map(([k,v])=>`${k}:${v}`).join(';');
+  const st=document.createElement('style');st.id='tema-do-time';
+  st.textContent=`:root{${decl}}\n${TM.css||''}`;
+  document.head.append(st);
+})();
+
+/* ---- escudo e desenho do cabeçalho: SVG (texto) ou endereço de imagem ---- */
+function arte(v,cls,label){
+  if(!v)return'';
+  v=String(v).trim();
+  const a=label?` role="img" aria-label="${esc0(label)}"`:' aria-hidden="true"';
+  if(v.startsWith('<svg'))return v.replace(/^<svg\b[^>]*>/,t=>t.replace(/\s(class|role|aria-label|aria-hidden)="[^"]*"/g,'').replace(/^<svg/,`<svg class="${cls}"${a}`));
+  return `<img class="${cls}" src="${esc0(v)}" alt="${esc0(label)}">`;
+}
+const escudo=(cls,label)=>arte(TM.escudo,cls,label);
+const deco=()=>arte(TM.desenhoCabecalho,'bg','');
+
+document.body.insertAdjacentHTML('afterbegin',(esc=>`<div id="app">
+<header class="top">
+  ${deco()}
+  <div class="brand">
+    ${escudo("logo","Escudo do time "+TM.nome)}
+    <div><b class="name d" id="tName">${esc(TM.nome)}</b><small id="tSub">${esc(TM.subtitulo||"")}</small></div>
+  </div>
+  <button class="btn ghost" id="editBtn" type="button">Área do time</button>
+</header>
+<nav class="tabs scroll" id="tabs" aria-label="Seções">
+  <button type="button" data-view="agenda">Agenda</button><button type="button" data-view="marcar">Marcar jogo</button><button type="button" data-view="artilharia">Artilharia</button><button type="button" data-view="historia">História</button><button type="button" data-view="social">Ações sociais</button><button type="button" data-view="info">Informações</button><button type="button" data-view="financas">Finanças</button>
+</nav>
+<div class="ebar">Área do time: toque em qualquer jogo, data, história ou card para alterar. Tudo é salvo na planilha do time.</div>
+<div class="loading" id="loading">${escudo("logo-load","")}<br>Carregando a agenda ${TX.do}…</div>
+<main id="main" hidden>
+<section id="v-agenda">
+  <div class="next band"><div class="wrap" id="nextBox"></div></div>
+  <div class="band"><div class="wrap calw">
+    <div>
+      <div class="cal-head"><button type="button" id="prev" aria-label="Mês anterior">‹</button><h2 class="d" id="mLabel"></h2><button type="button" id="nextM" aria-label="Próximo mês">›</button></div>
+      <div class="legend"><span><i class="t-jogo"></i>Jogo</span><span><i class="t-livre"></i>Data livre</span><span><i class="t-treino"></i>Treino</span><span><i class="t-social"></i>Ação social</span><span><i class="t-evento"></i>Evento</span></div>
+      <div class="grid dow"><span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span></div>
+      <div class="grid" id="days"></div>
+    </div>
+    <aside class="panel" id="dayPanel" aria-live="polite"></aside>
+  </div></div>
+  <div class="band" style="padding-top:0"><div class="wrap two">
+    <div><div class="sec-h"><h2 class="d">Próximos compromissos</h2><button class="btn edit-only" type="button" data-add="ev:">+ Novo</button></div><div id="upList"></div></div>
+    <div><div class="sec-h"><h2 class="d">Resultados</h2></div><div class="years" id="resYears"></div><div class="rec" id="record"></div><div class="kpis" id="kpis"></div><div class="lastg" id="lastGames"></div></div>
+  </div></div>
+</section>
+<section id="v-marcar" hidden><div class="band"><div class="wrap">
+  <div id="askBox">
+    <h1 class="d hero">${esc(XT.marcarTitulo||"Bora marcar um jogo com "+TX.o+"?")}</h1>
+    <p class="lead">Escolha uma das datas livres, preencha os dados do seu time e confirme. O jogo já entra na nossa agenda na hora.</p>
+    <p class="copyw"><button class="linkb" type="button" id="copyLink">Copiar o link desta página para mandar a outro time</button></p>
+    <h2 class="sub d"><span class="stepn">1</span>Escolha a data</h2>
+    <div class="years" id="freeMonths"></div>
+    <div class="frees" id="freeList"></div>
+    <div class="req" id="reqForm">
+      <form id="ask" autocomplete="on" novalidate>
+        <h2 class="sub d" style="margin-top:0"><span class="stepn">2</span>Dados do seu time</h2>
+        <div class="picked" id="picked" aria-live="polite"></div><input type="hidden" id="fDate">
+        <div class="frow"><label class="fl">Nome do seu time<input id="fTeam" maxlength="60" placeholder="Ex.: Unidos da Várzea"></label><label class="fl">Seu nome<input id="fWho" maxlength="60" autocomplete="name" placeholder="Responsável pelo time"></label></div>
+        <label class="fl">WhatsApp / telefone<input id="fPhone" type="tel" maxlength="30" autocomplete="tel" inputmode="tel" placeholder="(11) 99999-9999"></label>
+        <div class="frow"><label class="fl">Horário<input id="fTime" type="time" value="09:00"></label><label class="fl">Onde jogar<select id="fWhere"><option>No campo ${TX.do}</option><option>No nosso campo</option><option>A combinar</option></select></label></div>
+        <label class="fl">Recado para ${TX.o} (opcional)<textarea id="fObs" maxlength="300" placeholder="Categoria, quadro, aluguel do campo, arbitragem…"></textarea></label>
+        <p class="err" id="askErr" role="alert"></p>
+        <button class="btn" type="submit" id="askBtn">Confirmar jogo</button>
+      </form>
+      <div class="msg"><p class="lbl">Como funciona</p><p>O jogo é confirmado na hora e a data sai da lista de livres.</p><p>${TX.O} recebe seus dados de contato para combinar os detalhes.</p><p class="muted" id="waNote"></p></div>
+    </div>
+  </div>
+  <div class="done" id="doneBox" hidden></div>
+  <div class="adm edit-block" id="admBox" hidden><div class="sec-h"><h2 class="d">Jogos marcados pelo app</h2><button class="btn ghost" type="button" id="pedRefresh">Atualizar</button></div><div id="pedList"></div></div>
+</div></div></section>
+<section id="v-artilharia" hidden><div class="band"><div class="wrap">
+  <h1 class="d hero">Artilharia</h1>
+  <p class="lead">Os 5 que mais marcaram e mais deram assistência, por temporada ou somando tudo.</p>
+  <div class="years" id="artYears"></div>
+  <div class="two art">
+    <div><h2 class="sub d">Artilheiros</h2><ol class="rank" id="topGols"></ol></div>
+    <div><h2 class="sub d">Assistências</h2><ol class="rank" id="topAss"></ol></div>
+  </div>
+  <p class="muted" id="artNote" style="font-size:14px;margin-top:22px"></p>
+</div></div></section>
+<section id="v-historia" hidden><div class="band"><div class="wrap">
+  <div class="sec-h"><h1 class="d hero">Nossa história</h1><button class="btn edit-only" type="button" data-add="hist:">+ Novo capítulo</button></div>
+  <ol class="tl" id="hist"></ol>
+</div></div></section>
+<section id="v-social" hidden><div class="band"><div class="wrap">
+  <div class="sec-h"><h1 class="d hero">Ações sociais</h1><button class="btn edit-only" type="button" data-add="soc:">+ Nova ação</button></div>
+  <p class="lead">${esc(XT.social||TX.O+" joga pelo bairro dentro e fora de campo. Aqui ficam as campanhas que vêm por aí e as que já fizemos.")}</p>
+  <h2 class="sub d">Próximas</h2><div class="cards" id="socNext"></div>
+  <h2 class="sub d">Já realizadas</h2><div class="cards" id="socDone"></div>
+</div></div></section>
+<section id="v-info" hidden><div class="band"><div class="wrap">
+  <div class="sec-h"><h1 class="d hero">Informações do time</h1><button class="btn edit-only" type="button" data-add="info:">+ Novo card</button></div>
+  <div class="cards" id="infoCards"></div>
+</div></div></section>
+<section id="v-financas" hidden><div class="band"><div class="wrap">
+  <div class="fin-head"><h1 class="d hero">Caixa ${TX.do}</h1><div class="fin-acts"><button class="btn" type="button" data-lanc="entrada">+ Entrada</button><button class="btn ghost" type="button" data-lanc="saida">+ Saída</button></div></div>
+  <div class="fin-note" id="finNote"></div>
+  <p class="muted" id="finStatus" aria-live="polite"></p>
+  <div class="fin-pend" id="finPend" hidden><div class="fin-listh"><h2 class="d">Aguardando aprovação</h2></div><p class="fin-sum" id="finPendSum"></p><div id="finPendList"></div></div>
+  <div class="fin-empty" id="finEmpty" hidden><h2 class="d">Nenhum lançamento aprovado ainda</h2><p>Comece pelo saldo de hoje: lance quanto o time tem na conta, com um print do saldo como comprovante. Depois que um aprovador conferir, o painel passa a mostrar o caixa, os gráficos e a projeção.</p><button class="btn" type="button" id="finStart">Lançar saldo inicial</button></div>
+  <div id="finMain" hidden>
+      <div class="fin-top"><div class="fin-saldo"><span>Saldo em caixa hoje</span><b id="finSaldo"></b><small id="finSaldoSub"></small></div><div class="fin-kpis" id="finKpis"></div></div>
+      <div class="fin-grid">
+        <div class="fin-card"><div class="sec-h"><h2 class="d">Saldo e projeção</h2><div class="years" id="finBase" aria-label="Base da projeção"></div></div>
+          <div class="fig" id="figSaldo"><svg aria-hidden="true"></svg></div>
+          <div class="fleg"><span><i class="ln" style="background:var(--ink)"></i>Saldo real</span><span><i class="dash"></i>Projeção</span></div>
+          <p class="fin-proj" id="finProjTxt"></p></div>
+        <div class="fin-card"><div class="sec-h"><h2 class="d">Entradas e saídas por mês</h2></div>
+          <div class="fig" id="figMes"><svg aria-hidden="true"></svg></div>
+          <div class="fleg"><span><i style="background:var(--fin-in)"></i>Entradas</span><span><i style="background:var(--fin-out)"></i>Saídas</span><span>Meses futuros mais claros = projeção</span></div></div>
+      </div>
+      <div class="two">
+        <div><h2 class="d" style="margin:0 0 12px;font-size:22px">Próximos meses</h2><div class="scroll"><table class="fin-tab" id="finProjTab"></table></div></div>
+        <div class="fin-cats"><div class="sec-h"><h2 class="d" style="margin:0;font-size:22px">Por categoria</h2><div class="years" id="finCatPer"></div></div><div id="finCats"></div></div>
+      </div>
+      <div class="fin-listh"><h2 class="d">Lançamentos</h2><select id="finMes" aria-label="Mês dos lançamentos"></select><button class="btn ghost" type="button" id="finCsv">Baixar planilha (CSV)</button></div>
+      <p class="fin-sum" id="finSum"></p><p class="fin-sum">Só aparecem aqui os lançamentos que um aprovador conferiu no extrato.</p>
+      <div id="finList"></div>
+    </div>
+  <details class="fin-out" id="finOut" hidden><summary>Recusados e anulados (<span id="finOutN">0</span>)</summary><div id="finOutList"></div></details>
+  <div class="fin-adm" id="finAdm" hidden><div class="sec-h"><h2 class="d">Aprovadores do caixa</h2><button class="btn ghost" type="button" id="aprovNew">+ Aprovador</button></div><p class="muted" style="margin:6px 0 10px">Só a Área do time vê esta parte. Cada aprovador entra com o próprio nome e senha no botão Área de aprovação, no alto desta aba. Cadastre pelo menos dois, para um conferir o que o outro lançou.</p><div id="aprovList"></div></div>
+</div></div></section>
+</main>
+<footer><span class="fbrand">${escudo("logo-foot","")}<span id="fName">${esc(TM.nome)}</span></span><span class="fnav"><a href="#marcar">Marcar jogo com ${TX.o}</a><a id="fInsta" href="#" hidden target="_blank" rel="noopener">Instagram</a></span></footer>
+</div>
+<dialog id="dlg"><form id="dlgForm" novalidate></form></dialog>
+<div id="toast" role="status"></div>`)(esc0));
+
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const API=String(TM.api||'').trim();
+async function run(fn,...args){
+  if(!/^https:\/\/script\.google\.com\//.test(API))throw new Error('O link do servidor ainda não foi configurado (arquivo time.js).');
+  let r;
+  try{r=fn==='getDados'?await fetch(API+'?api=dados'):await fetch(API,{method:'POST',body:JSON.stringify({fn,args})})}
+  catch(_){throw new Error('Sem conexão com o servidor. Confira a internet e tente de novo.')}
+  if(!r.ok)throw new Error('O servidor não respondeu ('+r.status+'). Tente de novo.');
+  let j;try{j=await r.json()}catch(_){throw new Error('Resposta inesperada do servidor. Confira se o App da Web está publicado para "Qualquer pessoa".')}
+  if(j.erro)throw new Error(j.erro);
+  return j.ok;
+}
+const msgOf=e=>String((e&&e.message)||e||'Algo deu errado.').replace(/^Exception:\s*/,'');
+let S=null, editing=false, PASS='', want='', sel='', formCtx=null, view='agenda';
+const TYPES={jogo:{l:'Jogo',c:'t-jogo'},livre:{l:'Data livre',c:'t-livre'},treino:{l:'Treino',c:'t-treino'},social:{l:'Ação social',c:'t-social'},evento:{l:'Evento',c:'t-evento'}};
+const MES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
+const iso=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
+const today=()=>iso(new Date());
+const pd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const fmt=(s,o)=>pd(s).toLocaleDateString('pt-BR',o).replace('.','');
+const by=(a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||''));
+const has=v=>v!==''&&v!=null;
+const mandoTxt=m=>m==='fora'?'Fora de casa':m==='casa'?'Em casa':'';
+sel=today(); let cur={y:new Date().getFullYear(),m:new Date().getMonth()};
+const items=()=>[...S.events.map(e=>({...e,k:'ev'})),...S.social.map(s=>({...s,type:'social',k:'soc'}))].sort(by);
+const titleOf=e=>e.type==='jogo'?`${S.team.name} × ${e.opp||'adversário a definir'}`:(e.title||TYPES[e.type]?.l||'Evento');
+function itemHTML(e){
+  const t=e.type in TYPES?e.type:'evento', tag=editing?'button':'div';
+  const scored=t==='jogo'&&has(e.gp)&&has(e.gc);
+  const r=scored?(+e.gp>+e.gc?['v','V']:+e.gp<+e.gc?['d','D']:['e','E']):null;
+  const meta=[t==='jogo'?mandoTxt(e.mando):'',e.place,e.k==='soc'?e.text:e.notes].filter(Boolean).map(esc).join(' · ');
+  return `<${tag} class="item" data-t="${t}"${editing?` type="button" data-edit="${e.k}:${e.id}"`:''}><div class="when"><b>${fmt(e.date,{day:'2-digit'})}</b><span>${fmt(e.date,{month:'short'})}</span></div><div class="what"><span class="chip">${TYPES[t].l}${e.time?' · '+esc(e.time):''}</span><strong>${esc(titleOf(e))}${scored?`<em class="sc">${esc(e.gp)} × ${esc(e.gc)}</em><em class="res ${r[0]}">${r[1]}</em>`:''}</strong>${meta?`<small>${meta}</small>`:''}</div></${tag}>`;
+}
+function renderTeam(){
+  $('#tName').textContent=S.team.name||TM.nome; $('#fName').textContent=S.team.name;
+  $('#tSub').textContent=[S.team.tag,S.team.founded&&'desde '+S.team.founded].filter(Boolean).join(' · ');
+  document.title=S.team.name;
+  const ig=String(S.team.insta||'').replace(/^@|.*instagram\.com\//,'').replace(/[/?#].*$/,''); $('#fInsta').hidden=!ig; if(ig)$('#fInsta').href='https://instagram.com/'+encodeURIComponent(ig);
+}
+function renderNext(){
+  const t=today(), g=S.events.filter(e=>e.type==='jogo'&&e.date>=t).sort(by)[0];
+  if(!g){$('#nextBox').innerHTML=`<div class="nx-date"><b>—</b></div><div class="nx-info"><p class="lbl">Próximo jogo</p><h2 class="d">Nenhum jogo marcado</h2><button class="btn" type="button" data-view="marcar">Ver datas livres</button></div>`;return}
+  const dd=Math.round((pd(g.date)-pd(t))/864e5);
+  $('#nextBox').innerHTML=`<div class="nx-date"><b>${fmt(g.date,{day:'2-digit'})}</b><span>${fmt(g.date,{month:'long'})}</span><span>${fmt(g.date,{weekday:'long'})}</span></div><div class="nx-info"><p class="lbl">Próximo jogo · ${dd===0?'é hoje!':dd===1?'é amanhã':'faltam '+dd+' dias'}</p><h2 class="d">${esc(S.team.name)} <span>×</span> ${esc(g.opp||'A definir')}</h2><p>${[g.time&&'às '+g.time,mandoTxt(g.mando).toLowerCase(),g.place].filter(Boolean).map(esc).join(' · ')}</p>${g.notes?`<p class="muted">${esc(g.notes)}</p>`:''}<div class="nx-acts"><button class="btn" type="button" data-ics="${esc(g.id)}">Salvar na minha agenda</button><button class="btn ghost" type="button" data-share="${esc(g.id)}">Compartilhar</button></div></div>`;
+}
+const gameTxt=g=>`${S.team.name} × ${g.opp||'a definir'} — ${fmt(g.date,{weekday:'long',day:'2-digit',month:'2-digit'})}${g.time?' às '+g.time:''}${g.place?' · '+g.place:''}`;
+function saveIcs(g){
+  const d=g.date.replace(/-/g,''), t=(g.time||'').replace(':','');
+  const txt=s=>String(s||'').replace(/([,;\\])/g,'\\$1').replace(/\n/g,'\\n');
+  const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//'+TM.nome+'//Agenda//PT','BEGIN:VEVENT','UID:'+g.id+'-'+d+'@'+TM.chave,'DTSTAMP:'+new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z',
+    t?'DTSTART:'+d+'T'+t+'00':'DTSTART;VALUE=DATE:'+d, t?'DURATION:PT2H':'DURATION:P1D','SUMMARY:'+txt(S.team.name+' × '+(g.opp||'a definir')),g.place?'LOCATION:'+txt(g.place):'',g.notes?'DESCRIPTION:'+txt(g.notes):'','END:VEVENT','END:VCALENDAR'].filter(Boolean);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([L.join('\r\n')],{type:'text/calendar'}));a.download='jogo-'+TM.chave+'-'+g.date+'.ics';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+async function shareGame(g){
+  const url=location.origin+location.pathname, text=gameTxt(g);
+  if(navigator.share){try{await navigator.share({title:S.team.name,text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
+  open('https://wa.me/?text='+encodeURIComponent(text+'\n'+url),'_blank','noopener');
+}
+async function copyText(s,ok){try{await navigator.clipboard.writeText(s);toast(ok)}catch(_){prompt('Copie o link:',s)}}
+function renderCal(){
+  const{y,m}=cur, first=new Date(y,m,1).getDay(), n=new Date(y,m+1,0).getDate(), t=today(), map={};
+  $('#mLabel').textContent=MES[m]+' '+y;
+  items().forEach(e=>(map[e.date]??=[]).push(e));
+  let h='<span class="day blank"></span>'.repeat(first);
+  for(let d=1;d<=n;d++){
+    const k=`${y}-${p2(m+1)}-${p2(d)}`, es=map[k]||[];
+    h+=`<button type="button" class="day${k===t?' today':''}${k===sel?' sel':''}${es.some(e=>e.type==='livre'&&k>=t)?' free':''}" data-day="${k}" aria-label="${d} de ${MES[m]}${es.length?': '+es.map(e=>TYPES[e.type]?.l).join(', '):''}"><span class="n">${d}</span><span class="marks">${es.map(e=>`<i class="${TYPES[e.type]?.c||'t-evento'}"><span>${esc(e.type==='jogo'?'× '+(e.opp||'jogo'):TYPES[e.type]?.l)}</span></i>`).join('')}</span></button>`;
+  }
+  $('#days').innerHTML=h;
+}
+function renderDay(){
+  const es=items().filter(e=>e.date===sel);
+  $('#dayPanel').innerHTML=`<h3>${fmt(sel,{weekday:'long',day:'numeric',month:'long'})}</h3>${es.length?es.map(itemHTML).join(''):'<p class="muted">Nada marcado neste dia.</p>'}${es.some(e=>e.type==='livre')&&sel>=today()&&!editing?`<button class="btn" type="button" data-want="${sel}">Marcar jogo nesse dia</button>`:''}${editing?`<button class="btn ghost" type="button" data-add="ev:${sel}">+ Adicionar neste dia</button>`:''}`;
+}
+let resYear=null, artYear=null;
+const yearsOf=list=>[...new Set(list.map(d=>d.slice(0,4)))].sort().reverse();
+function chips(el,years,cur,attr){el.innerHTML=['todos',...years].map(y=>`<button type="button" ${attr}="${y}" aria-pressed="${cur===y}">${y==='todos'?'Todos':y}</button>`).join('')}
+function renderLists(){
+  const t=today();
+  const up=items().filter(e=>e.date>=t).slice(0,8);
+  $('#upList').innerHTML=up.length?up.map(itemHTML).join(''):'<p class="muted">Nada agendado ainda.</p>';
+  const allPast=S.events.filter(e=>e.type==='jogo'&&e.date<t), ys=yearsOf(allPast.filter(g=>has(g.gp)&&has(g.gc)).map(e=>e.date));
+  if(resYear===null||(resYear!=='todos'&&!ys.includes(resYear)))resYear=ys[0]||'todos';
+  chips($('#resYears'),ys,resYear,'data-ry');
+  const past=allPast.filter(e=>resYear==='todos'||e.date.startsWith(resYear)).sort(by).reverse(), sc=past.filter(g=>has(g.gp)&&has(g.gc));
+  let v=0,e=0,d=0,gp=0,gc=0; sc.forEach(g=>{const a=+g.gp,b=+g.gc;gp+=a;gc+=b;a>b?v++:a<b?d++:e++});
+  $('#record').innerHTML=[['Jogos',sc.length],['Vitórias',v],['Empates',e],['Derrotas',d],['Gols pró',gp],['Gols contra',gc]].map(([l,x])=>`<div><b>${x}</b><span>${l}</span></div>`).join('');
+  const res=g=>+g.gp>+g.gc?['v','V','Vitória']:+g.gp<+g.gc?['d','D','Derrota']:['e','E','Empate'];
+  $('#kpis').innerHTML=sc.length?`<span class="aprov"><b>${Math.round((3*v+e)/(3*sc.length)*100)}%</b><span>de aproveitamento</span></span><span class="form5">Últimos ${Math.min(5,sc.length)}: ${sc.slice(0,5).map(g=>{const r=res(g);return `<em class="res ${r[0]}" title="${r[2]} · ${esc(g.gp)} × ${esc(g.gc)} contra ${esc(g.opp)}">${r[1]}</em>`}).join('')}</span>`:'';
+  const vis=sc.slice(0,resShow);
+  $('#lastGames').innerHTML=sc.length?`<h3 class="d">Jogos ${resYear==='todos'?'de todas as temporadas':'de '+resYear}</h3>${vis.map(itemHTML).join('')}${sc.length>resShow?`<button class="btn ghost more" type="button" id="resMore">Ver mais jogos (${sc.length-resShow})</button>`:''}`:'<p class="muted">Nenhum resultado lançado nesse período.</p>';
+}
+let resShow=6;
+let freeMonth='';
+const frees=()=>S.events.filter(e=>e.type==='livre'&&e.date>=today()).sort(by);
+function renderMarcar(){
+  const fr=frees();
+  if(want&&!fr.some(e=>e.date===want))want='';
+  if(!want&&fr.length)want=fr[0].date;
+  const months=[...new Set(fr.map(e=>e.date.slice(0,7)))];
+  if(!months.includes(freeMonth))freeMonth=(want||months[0]||'').slice(0,7);
+  $('#freeMonths').innerHTML=months.length>1?months.map(m=>{const n=fr.filter(e=>e.date.startsWith(m)).length;return `<button type="button" data-fm="${m}" aria-pressed="${m===freeMonth}">${MES[+m.slice(5)-1].slice(0,3)}${m.slice(0,4)!==String(new Date().getFullYear())?'/'+m.slice(2,4):''} · ${n}</button>`}).join(''):'';
+  $('#freeList').innerHTML=fr.length?fr.filter(e=>e.date.startsWith(freeMonth)).map(e=>`<button type="button" class="free-card${want===e.date?' on':''}" data-want="${e.date}" aria-pressed="${want===e.date}" aria-label="${fmt(e.date,{weekday:'long',day:'numeric',month:'long'})}${e.time?', a partir das '+e.time:''}"><b>${fmt(e.date,{day:'2-digit'})}</b><span>${fmt(e.date,{weekday:'short'})} · ${fmt(e.date,{month:'short'})}</span>${e.time?`<small>${esc(e.time)}</small>`:''}</button>`).join(''):'<p class="muted">Sem datas livres no momento. Volte em breve ou fale com '+TX.o+'.</p>';
+  const f=fr.find(e=>e.date===want);
+  $('#fDate').value=want;
+  $('#picked').innerHTML=f?`<b>${fmt(f.date,{day:'2-digit'})}</b><span>${fmt(f.date,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}<small>${esc([f.time&&'a partir das '+f.time,f.title].filter(Boolean).join(' · '))}</small></span><a href="#marcar" data-pick>Trocar data</a>`:'';
+  $('#reqForm').hidden=!fr.length;
+  const w=String(S.team.whats||'').replace(/\D/g,'');
+  $('#waNote').innerHTML=w.length>=10?`Dúvidas antes de marcar? <a href="https://wa.me/${w.length>=12?w:'55'+w}" target="_blank" rel="noopener">Fale com ${TX.o} no WhatsApp</a>.`:'';
+  syncTime();
+}
+function syncTime(){const f=frees().find(e=>e.date===want);if(f&&f.time)$('#fTime').value=f.time}
+function renderHist(){
+  const tag=editing?'button':'div';
+  $('#hist').innerHTML=S.history.length?S.history.map(h=>`<li><${tag} class="tli"${editing?` type="button" data-edit="hist:${h.id}"`:''}><span class="yr">${esc(h.year)}</span><div><h3>${esc(h.title)}</h3><p>${esc(h.text)}</p></div></${tag}></li>`).join(''):'<p class="muted">Conte aqui como '+TX.o+' nasceu.</p>';
+}
+function renderSocial(){
+  const t=today(), tag=editing?'button':'div', c=s=>`<${tag} class="card${s.date<t?' done':''}"${editing?` type="button" data-edit="soc:${s.id}"`:''}><span class="dt">${fmt(s.date,{day:'2-digit',month:'long',year:'numeric'})}</span><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></${tag}>`;
+  const L=[...S.social].sort(by), nx=L.filter(s=>s.date>=t), dn=L.filter(s=>s.date<t).reverse();
+  $('#socNext').innerHTML=nx.length?nx.map(c).join(''):'<p class="muted">Nenhuma ação marcada por enquanto.</p>';
+  $('#socDone').innerHTML=dn.length?dn.map(c).join(''):'<p class="muted">Ainda nada por aqui.</p>';
+}
+function renderInfo(){
+  const T=S.team, tag=editing?'button':'div';
+  const team=`<${tag} class="card team"${editing?` type="button" data-edit="team:"`:''}><h3 class="d" style="font-size:28px">${esc(T.name)}</h3><dl>${[['Fundado em',T.founded],['Campo / sede',T.campo],['Cores',T.cores],['WhatsApp',T.whats],['Instagram',T.insta]].filter(x=>x[1]).map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl></${tag}>`;
+  $('#infoCards').innerHTML=team+S.info.map(i=>`<${tag} class="card"${editing?` type="button" data-edit="info:${i.id}"`:''}><h3>${esc(i.title)}</h3><p>${esc(i.text)}</p></${tag}>`).join('');
+}
+const futsalDay=d=>S.events.some(e=>e.type==='jogo'&&e.date===d&&/futsal/i.test((e.place||'')+' '+(e.notes||'')));function top5(idx){
+  const tot={};(S.stats||[]).forEach(s=>{if((artYear==='todos'||s[0].startsWith(artYear))&&!(idx===2&&futsalDay(s[0])))tot[s[1]]=(tot[s[1]]||0)+s[idx]});
+  const arr=Object.entries(tot).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+  if(arr.length<=5)return arr;
+  const cut=arr[4][1];return arr.filter((x,i)=>i<5||x[1]===cut);
+}
+function renderArt(){
+  const ys=yearsOf((S.stats||[]).map(s=>s[0]));
+  if(artYear===null||(artYear!=='todos'&&!ys.includes(artYear)))artYear=ys[0]||'todos';
+  chips($('#artYears'),ys,artYear,'data-ay');
+  const list=(arr,unit)=>{if(!arr.length)return '<p class="muted">Sem dados nesse período.</p>';const mx=arr[0][1];return arr.map(([n,v])=>{const pos=arr.findIndex(x=>x[1]===v)+1;return `<li><em class="p${pos}">${pos}</em><b>${esc(n)}</b><span>${v}<small>${unit}${v===1?'':'s'}</small></span><div class="bar"><i style="width:${Math.round(v/mx*100)}%"></i></div></li>`}).join('')};
+  $('#topGols').innerHTML=list(top5(2),'gol');
+  $('#topAss').innerHTML=list(top5(3),'assistência');
+  const jogos=new Set((S.stats||[]).filter(s=>artYear==='todos'||s[0].startsWith(artYear)).map(s=>s[0])).size;
+  $('#artNote').textContent=jogos?`Somando as súmulas de ${jogos} ${jogos===1?'dia de jogo':'dias de jogo'}${artYear==='todos'?'':' em '+artYear}. Empates na 5ª posição aparecem juntos. Gols de futsal não entram na artilharia.`:'';
+}
+function renderAll(){if(!S)return;try{localStorage.setItem(TM.chave+'_dados',JSON.stringify(S))}catch(_){};renderTeam();renderNext();renderCal();renderDay();renderLists();renderMarcar();renderArt();renderHist();renderSocial();renderInfo()}
+const VIEWS=['agenda','marcar','artilharia','historia','social','info','financas'];
+function show(v,keep){view=VIEWS.includes(v)?v:'agenda';VIEWS.forEach(x=>$('#v-'+x).hidden=x!==view);$$('#tabs [data-view]').forEach(b=>b.setAttribute('aria-current',b.dataset.view===view?'page':'false'));
+  const h=view==='agenda'?location.pathname+location.search:'#'+view; if(('#'+view)!==location.hash&&!(view==='agenda'&&!location.hash))history.pushState(null,'',h);
+  $('#tabs [aria-current=page]')?.scrollIntoView({block:'nearest',inline:'center'});if(view==='financas'){if(!FALL||Date.now()-finAt>60e3)loadFin();requestAnimationFrame(()=>drawFin())}tabsEnd();if(!keep)scrollTo(0,0)}
+function tabsEnd(){const t=$('#tabs');t.classList.toggle('end',t.scrollLeft+t.clientWidth>=t.scrollWidth-4)}
+$('#tabs').addEventListener('scroll',tabsEnd,{passive:true});addEventListener('resize',tabsEnd);
+addEventListener('popstate',()=>show(location.hash.slice(1)));
+const F={
+  ev:[{k:'type',l:'Tipo',t:'select',o:[['jogo','Jogo'],['livre','Data livre (aberta para outros times marcarem)'],['treino','Treino'],['evento','Evento']]},{k:'date',l:'Data',t:'date',req:1},{k:'time',l:'Horário',t:'time'},{k:'opp',l:'Adversário',t:'text',only:'jogo'},{k:'mando',l:'Mando',t:'select',o:[['casa','Em casa'],['fora','Fora de casa'],['','A combinar']],only:'jogo'},{k:'gp',l:'Gols '+TX.do,t:'number',only:'jogo',half:1},{k:'gc',l:'Gols do adversário',t:'number',only:'jogo',half:1},{k:'title',l:'Título',t:'text',only:'nj'},{k:'place',l:'Local',t:'text'},{k:'notes',l:'Observações',t:'textarea'}],
+  soc:[{k:'date',l:'Data',t:'date',req:1},{k:'title',l:'Nome da ação',t:'text',req:1},{k:'text',l:'Descrição',t:'textarea'}],
+  hist:[{k:'year',l:'Ano',t:'text',req:1},{k:'title',l:'Título',t:'text',req:1},{k:'text',l:'Texto',t:'textarea'}],
+  info:[{k:'title',l:'Título',t:'text',req:1},{k:'text',l:'Texto',t:'textarea'}],
+  team:[{k:'name',l:'Nome do time',t:'text',req:1},{k:'tag',l:'Frase de apresentação',t:'text'},{k:'founded',l:'Fundado em',t:'text'},{k:'campo',l:'Campo / sede',t:'text'},{k:'cores',l:'Cores',t:'text'},{k:'whats',l:'WhatsApp do time (com DDD)',t:'tel'},{k:'insta',l:'Instagram',t:'text'}]
+};
+const LIST={ev:'events',soc:'social',hist:'history',info:'info'};
+const HEAD={ev:'compromisso',soc:'ação social',hist:'capítulo',info:'card'};
+function openPass(){
+  formCtx={kind:'pass'}; const fm=$('#dlgForm'); fm.dataset.type='';
+  fm.innerHTML=`<h2 class="d">Área do time</h2><p class="muted" style="margin:0 0 12px">Só para quem cuida da agenda ${TX.do}.</p><label class="fl">Senha<input name="pass" type="password" autocomplete="current-password"></label><p class="err" id="ferr"></p><div class="dacts"><button class="btn" value="save">Entrar</button><button class="btn ghost" value="cancel">Cancelar</button></div>`;
+  $('#dlg').showModal(); fm.querySelector('input').focus();
+}
+function openForm(kind,id,preset){
+  const L=S[LIST[kind]], o=kind==='team'?S.team:id?L.find(x=>x.id===id):{type:'jogo',mando:'casa',date:preset||sel,time:kind==='ev'?'09:00':''};
+  if(!o)return; formCtx={kind,id};
+  const field=f=>{const v=esc(o[f.k]);const inp=f.t==='select'?`<select name="${f.k}">${f.o.map(([a,b])=>`<option value="${a}"${(o[f.k]||'')===a?' selected':''}>${b}</option>`).join('')}</select>`:f.t==='textarea'?`<textarea name="${f.k}">${v}</textarea>`:`<input name="${f.k}" type="${f.t}" value="${v}"${f.t==='number'?' min="0" inputmode="numeric"':''}>`;return `<label class="fl${f.only?' only-'+f.only:''}">${f.l}${inp}</label>`};
+  const fs=F[kind]; let h='';
+  for(let i=0;i<fs.length;i++){if(fs[i].half&&fs[i+1]?.half){h+=`<div class="frow only-jogo">${field(fs[i])}${field(fs[i+1])}</div>`;i++}else h+=field(fs[i])}
+  const fm=$('#dlgForm'); fm.dataset.type=kind==='ev'?o.type:'';
+  fm.innerHTML=`<h2 class="d">${kind==='team'?'Dados do time':(id?'Editar ':'Novo ')+HEAD[kind]}</h2>${h}<p class="err" id="ferr"></p><div class="dacts"><button class="btn" value="save">Salvar</button><button class="btn ghost" value="cancel">Cancelar</button>${id?'<button class="btn ghost del" value="del">Excluir</button>':''}</div>`;
+  const ts=fm.querySelector('[name=type]'); if(ts)ts.onchange=()=>fm.dataset.type=ts.value;
+  $('#dlg').showModal();
+}
+function busy(fm,on){fm.querySelectorAll('button').forEach(b=>b.disabled=on)}
+$('#dlgForm').addEventListener('submit',async ev=>{
+  ev.preventDefault(); const b=ev.submitter, act=b?.value||'save', fm=ev.target, {kind,id}=formCtx;
+  if(act==='cancel'){$('#dlg').close();return}
+  if(FINF[kind]){FINF[kind](act,b,fm);return}
+  if(kind==='pass'){
+    const p=fm.pass.value; if(!p){$('#ferr').textContent='Digite a senha.';return}
+    busy(fm,true);
+    try{await run('entrar',p);PASS=p;$('#dlg').close();setEditing(true);toast('Área do time liberada')}
+    catch(e){$('#ferr').textContent=msgOf(e)} finally{busy(fm,false)}
+    return;
+  }
+  if(act==='del'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Toque de novo para excluir';return}
+    busy(fm,true);
+    try{S=await run('excluirItem',PASS,kind,id);$('#dlg').close();renderAll();toast('Excluído')}catch(e){$('#ferr').textContent=msgOf(e)}finally{busy(fm,false)}
+    return}
+  const o=Object.fromEntries(new FormData(fm)), miss=F[kind].filter(f=>f.req&&!String(o[f.k]||'').trim());
+  if(miss.length){$('#ferr').textContent='Preencha: '+miss.map(f=>f.l.toLowerCase()).join(', ');return}
+  if(id)o.id=id;
+  busy(fm,true);$('#ferr').textContent='Salvando…';
+  try{S=await run('salvarItem',PASS,kind,o);
+    if(o.date){sel=o.date;const d=pd(o.date);cur={y:d.getFullYear(),m:d.getMonth()}}
+    $('#dlg').close();renderAll();toast('Salvo na agenda do time')}
+  catch(e){$('#ferr').textContent=msgOf(e)} finally{busy(fm,false)}
+});
+/* ---------- Finanças: relatório aberto, lançamento aberto com comprovante, aprovação com nome + senha ---------- */
+let FIN=null, FALL=null, finAt=0, APROV=null, finC=null, finBase=3, finCatPer='mes', finMes='';
+const BRL=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+const money=v=>BRL.format(Math.round(v*100)/100).replace(/^-/,'−');
+const money0=v=>BRL.format(Math.round(v)).replace(/,00$/,'').replace(/^-/,'−');
+const moneyS=v=>(v<0?'−':v>0?'+':'')+BRL.format(Math.abs(Math.round(v*100)/100));
+const compact=v=>{const a=Math.abs(v);return (v<0?'−':'')+'R$ '+(a>=1000?(a/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' mil':Math.round(a).toLocaleString('pt-BR'))};
+const mk=s=>s.slice(0,7);
+const addM=(k,n)=>{let[y,m]=k.split('-').map(Number);m+=n-1;y+=Math.floor(m/12);m=(m%12+12)%12+1;return y+'-'+p2(m)};
+const mLabel=(k,short)=>{const[y,m]=k.split('-').map(Number);return short?MES[m-1].slice(0,3)+'/'+String(y).slice(2):MES[m-1]+' de '+y};
+const isIni=l=>/saldo\s*inicial/i.test(l.cat||'');
+const sgn=l=>l.type==='saida'?-l.value:l.value;
+const CATS={entrada:['Mensalidade','Rifa / evento','Patrocínio','Doação','Premiação','Venda de uniforme','Saldo inicial','Outros'],saida:['Arbitragem','Aluguel de campo','Uniforme / material','Inscrição em campeonato','Transporte','Confraternização','Ação social','Outros']};
+function valorNum(s){let t=String(s??'').replace(/[^\d,.\-]/g,'');if(!t)return 0;if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');else if((t.match(/\./g)||[]).length>1||/\.\d{3}$/.test(t))t=t.replace(/\./g,'');const n=parseFloat(t);return isFinite(n)?n:0}
+
+const ST={pendente:['Pendente','w'],recusado:['Recusado','x'],anulado:['Anulado','x'],aprovado:['Aprovado','e']};
+const normN=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function setFin(r){FALL=Array.isArray(r)?r:[];FIN=FALL.filter(l=>l.status==='aprovado');finAt=Date.now()}
+async function loadFin(){
+  if(!FALL)$('#finStatus').textContent='Carregando o caixa…';
+  try{setFin(await run('finPublico'));$('#finStatus').textContent=''}
+  catch(e){$('#finStatus').textContent=msgOf(e)}
+  renderFin();
+}
+
+function finCalc(){
+  const L=FIN||[], hoje=today(), cm=mk(hoje);
+  const real=L.filter(l=>l.date<=hoje);
+  const flow=new Map(), M=k=>{if(!flow.has(k))flow.set(k,{in:0,out:0,sin:0,sout:0,fini:0});return flow.get(k)};
+  L.forEach(l=>{const o=M(mk(l.date));
+    if(l.date>hoje){if(isIni(l))o.fini+=sgn(l);else if(l.type==='saida')o.sout+=l.value;else o.sin+=l.value;return}
+    if(isIni(l))return; if(l.type==='saida')o.out+=l.value;else o.in+=l.value});
+  const saldo=real.reduce((a,l)=>a+sgn(l),0);
+  const flows=L.filter(l=>!isIni(l)), firstFlow=flows.length?mk(flows[0].date):cm, first=L.length?mk(L[0].date):cm;
+  let start=addM(cm,-11); if(first>start)start=first; if(start>cm)start=cm;
+  let acc=real.filter(l=>mk(l.date)<start).reduce((a,l)=>a+sgn(l),0);
+  const hist=[];
+  for(let k=start;k<=cm;k=addM(k,1)){acc+=real.filter(l=>mk(l.date)===k).reduce((a,l)=>a+sgn(l),0);const o=M(k);hist.push({k,in:o.in,out:o.out,end:acc})}
+  // base da projeção: últimos N meses fechados (desde o primeiro mês com movimento)
+  let base=[];for(let i=finBase;i>=1;i--){const k=addM(cm,-i);if(k>=firstFlow)base.push(k)}
+  let parcial=false; if(!base.length&&flows.some(l=>l.date<=hoje)){base=[cm];parcial=true}
+  const n=base.length, avgIn=n?base.reduce((a,k)=>a+M(k).in,0)/n:0, avgOut=n?base.reduce((a,k)=>a+M(k).out,0)/n:0;
+  const oc=M(cm), proj=[]; let pa=saldo+oc.sin-oc.sout+oc.fini;
+  proj.push({k:cm,cur:true,in:oc.in+oc.sin,out:oc.out+oc.sout,end:pa,sched:oc.sin-oc.sout});
+  for(let i=1;i<=6;i++){const k=addM(cm,i),o=M(k),pin=(n?avgIn:0)+o.sin,pout=(n?avgOut:0)+o.sout;pa+=pin-pout+o.fini;proj.push({k,in:pin,out:pout,end:pa,sched:o.sin-o.sout})}
+  const prev=M(addM(cm,-1));
+  return {hoje,cm,saldo,hist,proj,n,parcial,avgIn,avgOut,cur:oc,prev,real};
+}
+
+function renderFin(){
+  renderNote(); $('#finAdm').hidden=!editing;
+  const hoje=today(), pend=(FALL||[]).filter(l=>l.status==='pendente').reverse();
+  $('#finPend').hidden=!pend.length;
+  if(pend.length){const tot=t=>pend.filter(l=>l.type===t).reduce((a,l)=>a+l.value,0);
+    $('#finPendSum').textContent=`${pend.length} lançamento${pend.length===1?'':'s'} esperando um aprovador conferir no extrato · entradas ${money(tot('entrada'))} · saídas ${money(tot('saida'))}. Ainda não contam no saldo.`+(APROV?' Toque em um deles para conferir.':'');
+    $('#finPendList').innerHTML=pend.map(lancHTML).join('')}
+  const out=(FALL||[]).filter(l=>l.status==='recusado'||l.status==='anulado').reverse();
+  $('#finOut').hidden=!out.length; $('#finOutN').textContent=out.length; $('#finOutList').innerHTML=out.map(lancHTML).join('');
+  const has=!!(FIN&&FIN.length);
+  $('#finEmpty').hidden=!(FALL&&!has); $('#finMain').hidden=!has;
+  if(!has){finC=null;return}
+  const C=finC=finCalc();
+  $('#finSaldo').textContent=money(C.saldo); $('#finSaldo').classList.toggle('neg',C.saldo<0);
+  const sc=C.cur.sin-C.cur.sout;
+  $('#finSaldoSub').textContent=sc?`Agendado até o fim do mês: ${moneyS(sc)}`:`${C.real.length} lançamento${C.real.length===1?'':'s'} até hoje`;
+  const res=C.cur.in-C.cur.out, pres=C.prev.in-C.prev.out;
+  $('#finKpis').innerHTML=[['Entrou em '+MES[+C.cm.slice(5)-1],money(C.cur.in),'mês passado: '+money(C.prev.in)],['Saiu em '+MES[+C.cm.slice(5)-1],money(C.cur.out),'mês passado: '+money(C.prev.out)],['Resultado do mês',moneyS(res),'mês passado: '+moneyS(pres)]]
+    .map(([a,b,c])=>`<div><span>${esc(a)}</span><b>${esc(b)}</b><small>${esc(c)}</small></div>`).join('');
+  $('#finBase').innerHTML=[3,6,12].map(b=>`<button type="button" data-fb="${b}" aria-pressed="${finBase===b}">${b} meses</button>`).join('');
+  // texto da projeção
+  const last=C.proj.at(-1), neg=C.proj.find(p=>p.end<0), rate=C.avgIn-C.avgOut;
+  const pt=$('#finProjTxt'); pt.classList.toggle('warn',!!neg&&C.n>0);
+  pt.innerHTML=!C.n?'Lance o movimento de pelo menos um mês para o painel projetar os próximos meses.'
+    :`Pelo ritmo ${C.parcial?'deste mês':`dos últimos ${C.n} ${C.n===1?'mês':'meses'}`} (entram <b>${esc(money(C.avgIn))}</b> e saem <b>${esc(money(C.avgOut))}</b> por mês${rate?`, ${rate>0?'sobram':'faltam'} ${esc(money(Math.abs(rate)))}`:''}), o caixa deve fechar <b>${esc(mLabel(last.k))}</b> em <b>${esc(money(last.end))}</b>.`
+      +(neg?` <b>Atenção:</b> nesse ritmo o caixa fica negativo em ${esc(mLabel(neg.k))}.`:'')
+      ;
+  // tabela
+  $('#finProjTab').innerHTML=`<thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Saldo no fim</th></tr></thead><tbody>${C.proj.map(p=>`<tr class="${p.cur?'cur':''}"><td>${esc(p.cur?'Este mês':mLabel(p.k,true))}${p.sched?` <span class="tag p" title="Inclui lançamentos agendados">agendado</span>`:''}</td><td>${esc(money0(p.in))}</td><td>${esc(money0(p.out))}</td><td class="${p.end<0?'neg':''}">${esc(money0(p.end))}</td></tr>`).join('')}</tbody>`;
+  // categorias
+  $('#finCatPer').innerHTML=[['mes','Este mês'],['12','12 meses'],['tudo','Tudo']].map(([v,l])=>`<button type="button" data-fcp="${v}" aria-pressed="${finCatPer===v}">${l}</button>`).join('');
+  const from=finCatPer==='mes'?C.cm+'-01':finCatPer==='12'?addM(C.cm,-11)+'-01':'0000';
+  const pool=C.real.filter(l=>!isIni(l)&&l.date>=from);
+  const grp=t=>{const m=new Map();pool.filter(l=>l.type===t).forEach(l=>m.set(l.cat,(m.get(l.cat)||0)+l.value));return [...m].sort((a,b)=>b[1]-a[1])};
+  const bars=(t,title,c)=>{const g=grp(t);if(!g.length)return '';const mx=g[0][1],tot=g.reduce((a,x)=>a+x[1],0);return `<h3>${title} · ${esc(money(tot))}</h3>${g.map(([k,v])=>`<div class="cbar"><span>${esc(k)}</span><b>${esc(money(v))} <small class="muted">${Math.round(v/tot*100)}%</small></b><u><i style="width:${Math.max(2,v/mx*100)}%;background:${c}"></i></u></div>`).join('')}`};
+  $('#finCats').innerHTML=(bars('saida','Saídas','var(--fin-out)')+bars('entrada','Entradas','var(--fin-in)'))||'<p class="muted">Nada lançado nesse período.</p>';
+  // lista
+  const ms=[...new Set(FIN.map(l=>mk(l.date)))].sort().reverse();
+  if(!finMes||(finMes!=='todos'&&!ms.includes(finMes)))finMes=ms.includes(C.cm)?C.cm:(ms[0]||'todos');
+  $('#finMes').innerHTML=`<option value="todos"${finMes==='todos'?' selected':''}>Todos os meses</option>`+ms.map(k=>`<option value="${k}"${k===finMes?' selected':''}>${esc(mLabel(k))}</option>`).join('');
+  const ls=FIN.filter(l=>finMes==='todos'||mk(l.date)===finMes).slice().sort((a,b)=>b.date.localeCompare(a.date));
+  const ti=ls.filter(l=>l.type!=='saida').reduce((a,l)=>a+l.value,0), to=ls.filter(l=>l.type==='saida').reduce((a,l)=>a+l.value,0);
+  $('#finSum').textContent=`${ls.length} lançamento${ls.length===1?'':'s'} · entradas ${money(ti)} · saídas ${money(to)} · resultado ${moneyS(ti-to)}`;
+  $('#finList').innerHTML=ls.map(lancHTML).join('')||'<p class="muted">Nenhum lançamento nesse mês.</p>';
+  drawFin();
+}
+
+function lancHTML(l){
+  const hoje=today(), st=l.status!=='aprovado'?`<span class="tag ${ST[l.status]?.[1]||'x'}">${esc(ST[l.status]?.[0]||l.status)}</span>`:'';
+  const who=(l.por?' · '+esc(l.por):'')+(l.status==='aprovado'&&l.conf&&l.conf!=='lançado antes da aprovação'?' · conferido: '+esc(l.conf):'');
+  return `<button type="button" class="lanc${l.status==='recusado'||l.status==='anulado'?' off':''}" data-fin="${esc(l.id)}"><span class="dt">${esc(l.date.slice(8))}<small>${esc(fmt(l.date,{month:'short'}))}${l.date.slice(0,4)!==hoje.slice(0,4)?' '+esc(l.date.slice(2,4)):''}</small></span><span class="ds"><b>${esc(l.desc||l.cat)}</b><small>${esc(l.cat)}<span class="tag ${l.type==='saida'?'s':'e'}">${l.type==='saida'?'Saída':'Entrada'}</span>${st}${who}</small></span><span class="vl">${esc(moneyS(sgn(l)))}</span></button>`;
+}
+function renderNote(){
+  $('#finNote').innerHTML=APROV
+    ?`<p><b>Conferindo como ${esc(APROV.nome)}.</b> Abra um lançamento pendente, confira no extrato e aprove ou recuse. Quem lançou não pode aprovar o próprio lançamento.</p><button class="btn ghost" type="button" id="finRefresh">Atualizar</button><button class="btn ghost" type="button" id="aprovPass">Trocar minha senha</button><button class="btn ghost" type="button" id="aprovOut">Sair</button>`
+    :`<p>Qualquer pessoa do time pode lançar uma entrada ou saída, com o comprovante. O valor só entra no saldo depois que um aprovador confere no extrato.</p><button class="btn ghost" type="button" id="aprovIn">Área de aprovação</button>`;
+}
+
+/* gráficos: desenhados no tamanho real do quadro */
+function niceTicks(lo,hi,n){const r=hi-lo||1,raw=r/n,p=10**Math.floor(Math.log10(raw)),st=[1,2,2.5,5,10].map(x=>x*p).find(x=>x>=raw)||10*p;const a=Math.floor(lo/st)*st,t=[];for(let v=a;v<=hi+st*.001;v+=st)t.push(Math.round(v*100)/100);if(t.at(-1)<hi)t.push(t.at(-1)+st);return t}
+function figFrame(id,vals){
+  const fig=$(id), s=fig.querySelector('svg'); const W=fig.clientWidth,H=fig.clientHeight; if(!W||!H)return null;
+  let lo=Math.min(0,...vals),hi=Math.max(0,...vals); if(hi===lo)hi=lo+100;
+  const t=niceTicks(lo,hi,4); lo=Math.min(lo,t[0]); hi=Math.max(hi,t.at(-1));
+  const ml=W<520?50:62, mr=8, mt=10, mb=26, y=v=>mt+(hi-v)/(hi-lo)*(H-mt-mb);
+  let g=t.map(v=>`<line class="${v===0?'zero':'grid'}" x1="${ml}" x2="${W-mr}" y1="${y(v)}" y2="${y(v)}"/><text x="${ml-8}" y="${y(v)+4}" text-anchor="end">${esc(compact(v))}</text>`).join('');
+  return {fig,s,W,H,ml,mr,mt,mb,y,g};
+}
+function xLabels(F,ks,x){const st=ks.length>1?Math.abs(x(1)-x(0)):F.W,every=Math.max(1,Math.ceil(48/st)),last=ks.length-1;return ks.map((k,i)=>(i%every&&i!==last)||(i!==last&&last-i<every&&last%every)?'':`<text x="${x(i)}" y="${F.H-6}" text-anchor="middle">${esc(mLabel(k,true))}</text>`).join('')}
+function tipOn(F,ks,x,step,html){
+  let tip=F.fig.querySelector('.ftip'); if(!tip){tip=document.createElement('div');tip.className='ftip';tip.hidden=true;F.fig.append(tip)}
+  F.s.querySelectorAll('.hit').forEach(r=>{const i=+r.dataset.i;
+    const on=()=>{tip.innerHTML=html(i);tip.hidden=false;const tx=Math.min(Math.max(x(i),70),F.W-70);tip.style.left=tx+'px';tip.style.top=F.mt+'px';const hl=F.s.querySelector('.hl');if(hl){hl.setAttribute('x1',x(i));hl.setAttribute('x2',x(i));hl.style.display=''}};
+    r.onpointerenter=on;r.onpointerdown=on;r.onpointerleave=()=>{tip.hidden=true;const hl=F.s.querySelector('.hl');if(hl)hl.style.display='none'}});
+}
+function drawFin(){
+  if(!finC||view!=='financas')return;
+  const C=finC, pts=[...C.hist.map(h=>({k:h.k,v:h.end,p:false})),...C.proj.slice(1).map(p=>({k:p.k,v:p.end,p:true}))];
+  const ks=pts.map(p=>p.k);
+  // saldo
+  let F=figFrame('#figSaldo',pts.map(p=>p.v));
+  if(F){const n=pts.length,x=i=>F.ml+12+(n<2?0:i*(F.W-F.ml-F.mr-24)/(n-1)),step=n<2?F.W:(F.W-F.ml-F.mr-24)/(n-1);
+    const ri=C.hist.length-1, path=a=>a.map((p,j)=>`${j?'L':'M'}${x(p.i)},${F.y(p.v)}`).join('');
+    const realP=pts.slice(0,ri+1).map((p,i)=>({...p,i})), projP=pts.slice(ri).map((p,j)=>({...p,i:ri+j}));
+    F.s.innerHTML=F.g+xLabels(F,ks,x)+`<line class="hl" y1="${F.mt}" y2="${F.H-F.mb}" style="display:none"/>`
+      +(projP.length>1?`<path d="${path(projP)}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 5" opacity=".75"/>`:'')
+      +`<path d="${path(realP)}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>`
+      +`<circle cx="${x(ri)}" cy="${F.y(pts[ri].v)}" r="5" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/>`
+      +pts.map((p,i)=>`<rect class="hit" data-i="${i}" x="${x(i)-step/2}" y="0" width="${Math.max(step,8)}" height="${F.H-F.mb}"/>`).join('');
+    tipOn(F,ks,x,step,i=>`<b>${esc(mLabel(pts[i].k))}</b>${pts[i].p?'Projeção · ':i===ri?'Hoje · ':'Fim do mês · '}saldo ${esc(money(pts[i].v))}`);
+  }
+  // entradas × saídas
+  const bs=[...C.hist.map(h=>({k:h.k,in:h.in,out:h.out,p:false})),...C.proj.slice(1).map(p=>({k:p.k,in:p.in,out:p.out,p:true}))];
+  F=figFrame('#figMes',bs.flatMap(b=>[b.in,b.out]));
+  if(F){const n=bs.length,step=(F.W-F.ml-F.mr)/n,x=i=>F.ml+step*(i+.5),bw=Math.max(3,Math.min(16,step*.34)),z=F.y(0);
+    const bar=(cx,v,c,op)=>{if(!v)return '';const h=z-F.y(v),r=Math.min(4,bw/2,h);return `<path d="M${cx-bw/2},${z}V${z-h+r}Q${cx-bw/2},${z-h} ${cx-bw/2+r},${z-h}H${cx+bw/2-r}Q${cx+bw/2},${z-h} ${cx+bw/2},${z-h+r}V${z}Z" fill="${c}" opacity="${op}"/>`};
+    F.s.innerHTML=F.g+xLabels(F,bs.map(b=>b.k),x)+`<line class="hl" y1="${F.mt}" y2="${F.H-F.mb}" style="display:none"/>`
+      +bs.map((b,i)=>bar(x(i)-bw/2-1,b.in,'var(--fin-in)',b.p?.4:1)+bar(x(i)+bw/2+1,b.out,'var(--fin-out)',b.p?.4:1)).join('')
+      +bs.map((b,i)=>`<rect class="hit" data-i="${i}" x="${x(i)-step/2}" y="0" width="${step}" height="${F.H-F.mb}"/>`).join('');
+    tipOn(F,bs.map(b=>b.k),x,step,i=>`<b>${esc(mLabel(bs[i].k))}${bs[i].p?' (projeção)':''}</b><i style="background:var(--fin-in)"></i>Entradas ${esc(money(bs[i].in))}<br><i style="background:var(--fin-out)"></i>Saídas ${esc(money(bs[i].out))}`);
+  }
+}
+const finRO=new ResizeObserver(()=>drawFin()); finRO.observe($('#figSaldo')); finRO.observe($('#figMes'));
+
+function openLanc(type,preset){
+  formCtx={kind:'fin'}; const fm=$('#dlgForm'); fm.dataset.type='';
+  let nome='';try{nome=localStorage.getItem(TM.chave+'_nome')||''}catch(_){}
+  const ini=preset?.cat==='Saldo inicial';
+  fm.innerHTML=`<h2 class="d">${ini?'Saldo inicial':'Novo lançamento'}</h2>
+  <div class="seg" role="radiogroup" aria-label="Tipo"><label class="in"><input type="radio" name="type" value="entrada"${type!=='saida'?' checked':''}><span>Entrada</span></label><label class="out"><input type="radio" name="type" value="saida"${type==='saida'?' checked':''}><span>Saída</span></label></div>
+  <div class="frow"><label class="fl">Valor (R$)<input name="value" inputmode="decimal" autocomplete="off" placeholder="0,00"></label><label class="fl">Data<input name="date" type="date" value="${today()}" max="${today()}"></label></div>
+  <label class="fl">Categoria<input name="cat" list="finCatList" autocomplete="off" maxlength="60" value="${esc(preset?.cat||'')}" placeholder="Toque para ver as opções"></label><datalist id="finCatList"></datalist>
+  <label class="fl">Descrição<input name="desc" maxlength="140" placeholder="Ex.: Mensalidade de novembro — João"></label>
+  <label class="fl">Seu nome<input name="por" maxlength="60" autocomplete="name" value="${esc(nome)}"></label>
+  <label class="fl">Comprovante (foto, print ou PDF)<input name="arq" type="file" accept="image/*,application/pdf"></label>
+  <label class="fl">Observação (opcional)<textarea name="notes" maxlength="300"></textarea></label>
+  <input name="site" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+  <p class="muted" style="font-size:13px;margin:0 0 8px">O lançamento fica <b>pendente</b> até um aprovador conferir no extrato que o dinheiro ${type==='saida'?'saiu da':'entrou na'} conta. Só depois disso ele conta no saldo.${ini?' Para o saldo inicial, anexe um print do saldo da conta.':''}</p>
+  <p class="err" id="ferr"></p><div class="dacts"><button class="btn" value="save">Enviar para aprovação</button><button class="btn ghost" value="cancel">Cancelar</button></div>`;
+  const dl=()=>{const t=fm.querySelector('[name=type]:checked').value;const used=(FALL||[]).filter(l=>l.type===t).map(l=>l.cat);$('#finCatList').innerHTML=[...new Set([...used,...CATS[t]])].map(c=>`<option value="${esc(c)}">`).join('')};
+  fm.querySelectorAll('[name=type]').forEach(r=>r.onchange=dl); dl();
+  $('#dlg').showModal(); fm.querySelector('[name=value]').focus();
+}
+async function prepArq(f){
+  const pdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name);
+  if(!pdf&&!/^image\//.test(f.type))throw new Error('O comprovante precisa ser uma foto, um print ou um PDF.');
+  let blob=f, mime=pdf?'application/pdf':f.type, nome=f.name||'comprovante';
+  if(!pdf&&(f.size>900e3||!/^image\/(jpeg|png|webp)$/.test(f.type))){
+    try{const bm=await createImageBitmap(f),k=Math.min(1,1800/Math.max(bm.width,bm.height)),c=document.createElement('canvas');
+      c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+      const j=await new Promise(r=>c.toBlob(r,'image/jpeg',.82));if(j&&j.size<f.size){blob=j;mime='image/jpeg';nome=nome.replace(/\.\w+$/,'')+'.jpg'}}
+    catch(_){/* o navegador não reduziu a foto: envia a original */}
+  }
+  if(blob.size>8e6)throw new Error('Arquivo grande demais (máximo 8 MB). Mande um print ou uma foto menor.');
+  const dados=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(new Error('Não consegui ler o arquivo. Tente de novo.'));r.readAsDataURL(blob)});
+  return {nome,mime,dados};
+}
+async function finSubmit(act,b,fm){
+  const o=Object.fromEntries(new FormData(fm)), v=valorNum(o.value), f=fm.arq.files[0], por=String(o.por||'').trim();
+  const err=t=>{$('#ferr').textContent=t};
+  if(!(v>0))return err('Informe o valor (ex.: 50 ou 50,00).');
+  if(!o.date)return err('Informe a data.');
+  if(o.date>today())return err('A data não pode estar no futuro.');
+  if(por.length<2)return err('Informe seu nome.');
+  if(!f)return err('Anexe o comprovante (foto, print ou PDF).');
+  busy(fm,true);err('Preparando o comprovante…');
+  try{const arquivo=await prepArq(f);err('Enviando…');
+    try{localStorage.setItem(TM.chave+'_nome',por)}catch(_){}
+    setFin(await run('enviarLanc',{type:o.type,date:o.date,value:v,cat:String(o.cat||'').trim()||'Outros',desc:String(o.desc||'').trim(),notes:String(o.notes||'').trim(),por,site:o.site||'',arquivo}));
+    $('#dlg').close();renderFin();toast('Enviado! Fica pendente até um aprovador conferir.')}
+  catch(e){err(msgOf(e))}finally{busy(fm,false)}
+}
+function openDet(id){
+  const l=(FALL||[]).find(x=>x.id===id); if(!l)return; formCtx={kind:'det',id};
+  const fm=$('#dlgForm'); fm.dataset.type='';
+  const row=(a,b)=>b?`<dt>${a}</dt><dd>${esc(b)}</dd>`:'';
+  const quando=l.confEm?' em '+l.confEm:'';
+  const stx=l.status==='aprovado'?(l.conf==='lançado antes da aprovação'?'Aprovado (lançado antes de existir a aprovação)':`Aprovado por ${l.conf}${quando}`)
+    :l.status==='pendente'?'Pendente: esperando um aprovador conferir no extrato':l.status==='recusado'?`Recusado por ${l.conf}${quando}`:'Anulado';
+  const own=!!APROV&&normN(APROV.nome)===normN(l.por);
+  let extra='', acts='';
+  if(APROV){
+    extra+=l.comp?`<div class="comp" id="compBox"><button class="btn ghost" type="button" id="compBtn">Ver comprovante</button></div>`:'<p class="muted" style="font-size:14px">Sem comprovante anexado.</p>';
+    if(l.status==='pendente'){
+      if(own)extra+='<p class="err">Foi você quem lançou. Outro aprovador precisa conferir este.</p>';
+      extra+='<label class="fl">Motivo ou observação (obrigatório para recusar)<textarea name="motivo" maxlength="200"></textarea></label>';
+      acts=(own?'':'<button class="btn" value="aprovar">Aprovar</button>')+'<button class="btn ghost" value="recusar">Recusar</button>';
+    }else if(l.status==='aprovado'){
+      extra+='<label class="fl">Motivo para anular (se precisar)<textarea name="motivo" maxlength="200" placeholder="Ex.: valor lançado em dobro"></textarea></label>';
+      acts='<button class="btn ghost del" value="anular">Anular</button>';
+    }
+  }else if(l.comp)extra='<p class="muted" style="font-size:14px">Tem comprovante anexado. Ele só abre para os aprovadores, porque costuma ter dados bancários.</p>';
+  fm.innerHTML=`<h2 class="d">${l.type==='saida'?'Saída':'Entrada'} de ${esc(money(l.value))}</h2>
+  <dl class="det">${row('Data',fmt(l.date,{day:'numeric',month:'long',year:'numeric'}))}${row('Categoria',l.cat)}${row('Descrição',l.desc)}${row('Observação',l.notes)}${row('Lançado por',l.por)}${row('Enviado em',l.reg)}${row('Situação',stx)}${row(l.status==='aprovado'?'Observação de quem conferiu':'Motivo',l.motivo)}</dl>
+  ${extra}<p class="err" id="ferr"></p><div class="dacts">${acts}<button class="btn ghost" value="cancel">Fechar</button></div>`;
+  $('#dlg').showModal();
+}
+async function showComp(id){
+  const box=$('#compBox'); if(!box||!APROV)return; box.innerHTML='<p class="muted">Abrindo o comprovante…</p>';
+  try{const c=await run('verComp',APROV.nome,APROV.senha,id);
+    const bin=atob(c.dados), u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+    const url=URL.createObjectURL(new Blob([u8],{type:c.mime}));
+    box.innerHTML=(/^image\/(jpeg|png|webp|gif)$/.test(c.mime)?`<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Comprovante do lançamento"></a>`:`<a class="btn ghost" href="${url}" target="_blank" rel="noopener">Abrir o comprovante</a> `)+`<a href="${url}" download="${esc(c.nome)}">Baixar o arquivo</a>`}
+  catch(e){box.innerHTML=`<p class="err">${esc(msgOf(e))}</p>`}
+}
+async function detSubmit(act,b,fm){
+  const {id}=formCtx, motivo=String(fm.motivo?.value||'').trim();
+  if(act!=='aprovar'&&motivo.length<3){$('#ferr').textContent=act==='anular'?'Escreva por que está anulando.':'Escreva o motivo da recusa.';fm.motivo?.focus();return}
+  if(act==='anular'&&b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Toque de novo para anular';return}
+  busy(fm,true);$('#ferr').textContent='Salvando…';
+  try{setFin(await run('decidirLanc',APROV.nome,APROV.senha,id,act,motivo));$('#dlg').close();renderFin();
+    toast(act==='aprovar'?'Aprovado: já conta no saldo':act==='recusar'?'Lançamento recusado':'Lançamento anulado')}
+  catch(e){$('#ferr').textContent=msgOf(e)}finally{busy(fm,false)}
+}
+function openSimple(kind,title,intro,fields,btn){
+  formCtx={kind}; const fm=$('#dlgForm'); fm.dataset.type='';
+  fm.innerHTML=`<h2 class="d">${title}</h2>${intro?`<p class="muted" style="margin:0 0 12px">${intro}</p>`:''}${fields}<p class="err" id="ferr"></p><div class="dacts"><button class="btn" value="save">${btn}</button><button class="btn ghost" value="cancel">Cancelar</button></div>`;
+  $('#dlg').showModal(); fm.querySelector('input:not([readonly])')?.focus();
+}
+const openAprovLogin=()=>openSimple('aprovIn','Área de aprovação','Para quem confere o extrato e aprova os lançamentos. Os aprovadores são cadastrados na Área do time.',
+  '<label class="fl">Seu nome<input name="nome" autocomplete="username"></label><label class="fl">Senha<input name="senha" type="password" autocomplete="current-password"></label>','Entrar');
+const openAprovPass=()=>openSimple('aprovPass','Trocar minha senha','',
+  '<label class="fl">Nova senha (mínimo 6 caracteres)<input name="nova" type="password" autocomplete="new-password"></label><label class="fl">Repita a nova senha<input name="nova2" type="password" autocomplete="new-password"></label>','Salvar');
+const openAprovForm=nome=>openSimple('aprovAdd',nome?'Nova senha para '+esc(nome):'Novo aprovador','Passe a senha para a pessoa em particular. Ela pode trocar depois, na Área de aprovação.',
+  `<label class="fl">Nome<input name="nome" maxlength="40" value="${esc(nome)}"${nome?' readonly':''}></label><label class="fl">Senha (mínimo 6 caracteres)<input name="senha" type="text" autocomplete="off"></label>`,'Salvar');
+async function loadAprovs(){
+  if(!editing)return; $('#aprovList').innerHTML='<p class="muted">Carregando…</p>';
+  try{renderAprovs(await run('aprovadores',PASS))}catch(e){$('#aprovList').innerHTML=`<p class="err">${esc(msgOf(e))}</p>`}
+}
+function renderAprovs(ls){
+  $('#aprovList').innerHTML=ls.length?ls.map(a=>`<div class="aprl"><span><b>${esc(a.nome)}</b>${a.desde?`<small>aprovador desde ${esc(a.desde)}</small>`:''}</span><button class="btn ghost" type="button" data-aprov-reset="${esc(a.nome)}">Nova senha</button><button class="btn ghost del" type="button" data-aprov-del="${esc(a.nome)}">Remover</button></div>`).join('')
+    :'<p class="muted">Nenhum aprovador cadastrado ainda.</p>';
+}
+async function delAprov(b){
+  if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Toque de novo para remover';return}
+  b.disabled=true;try{renderAprovs(await run('removerAprovador',PASS,b.dataset.aprovDel));toast('Aprovador removido')}catch(e){toast(msgOf(e));b.disabled=false}
+}
+const FINF={
+  fin:finSubmit, det:detSubmit,
+  async aprovIn(act,b,fm){const n=fm.nome.value.trim(),p=fm.senha.value;if(!n||!p){$('#ferr').textContent='Preencha nome e senha.';return}
+    busy(fm,true);try{const quem=await run('entrarAprov',n,p);APROV={nome:quem,senha:p};$('#dlg').close();renderFin();toast('Olá, '+quem+'! Confira os pendentes.')}catch(e){$('#ferr').textContent=msgOf(e)}finally{busy(fm,false)}},
+  async aprovPass(act,b,fm){const a=fm.nova.value;if(a.length<6){$('#ferr').textContent='A senha precisa ter pelo menos 6 caracteres.';return}if(a!==fm.nova2.value){$('#ferr').textContent='As duas senhas não são iguais.';return}
+    busy(fm,true);try{await run('trocarSenhaAprov',APROV.nome,APROV.senha,a);APROV.senha=a;$('#dlg').close();toast('Senha trocada')}catch(e){$('#ferr').textContent=msgOf(e)}finally{busy(fm,false)}},
+  async aprovAdd(act,b,fm){const n=fm.nome.value.trim(),p=fm.senha.value;if(n.length<2){$('#ferr').textContent='Informe o nome.';return}if(p.length<6){$('#ferr').textContent='A senha precisa ter pelo menos 6 caracteres.';return}
+    busy(fm,true);try{renderAprovs(await run('salvarAprovador',PASS,n,p));$('#dlg').close();toast('Aprovador salvo')}catch(e){$('#ferr').textContent=msgOf(e)}finally{busy(fm,false)}}
+};
+function finCsv(){
+  const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+  const rows=[['Data','Tipo','Categoria','Descrição','Valor','Situação','Lançado por','Conferido por','Conferido em','Motivo','Observação'],...(FALL||[]).map(l=>[l.date.split('-').reverse().join('/'),l.type==='saida'?'Saída':'Entrada',l.cat,l.desc,(l.type==='saida'?-l.value:l.value).toFixed(2).replace('.',','),ST[l.status]?.[0]||l.status,l.por,l.conf,l.confEm,l.motivo,l.notes])];
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv'}));a.download='financeiro-'+TM.chave+'-'+today()+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+document.addEventListener('click',e=>{
+  const nl=e.target.closest('[data-lanc]'); if(nl){openLanc(nl.dataset.lanc);return}
+  const fi=e.target.closest('[data-fin]'); if(fi){openDet(fi.dataset.fin);return}
+  const fb=e.target.closest('[data-fb]'); if(fb){finBase=+fb.dataset.fb;renderFin();return}
+  const fc=e.target.closest('[data-fcp]'); if(fc){finCatPer=fc.dataset.fcp;renderFin();return}
+  if(e.target.closest('#finStart')){openLanc('entrada',{cat:'Saldo inicial'});return}
+  if(e.target.closest('#finCsv')){finCsv();return}
+  if(e.target.closest('#finRefresh')){loadFin();return}
+  if(e.target.closest('#aprovIn')){openAprovLogin();return}
+  if(e.target.closest('#aprovOut')){APROV=null;renderFin();toast('Você saiu da área de aprovação');return}
+  if(e.target.closest('#aprovPass')){openAprovPass();return}
+  if(e.target.closest('#compBtn')){showComp(formCtx?.id);return}
+  if(e.target.closest('#aprovNew')){openAprovForm('');return}
+  const ar=e.target.closest('[data-aprov-reset]'); if(ar){openAprovForm(ar.dataset.aprovReset);return}
+  const ad=e.target.closest('[data-aprov-del]'); if(ad){delAprov(ad);return}
+});
+$('#finMes').onchange=()=>{finMes=$('#finMes').value;renderFin()};
+
+let tt; function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),3200)}
+function setEditing(on){editing=on;document.body.classList.toggle('editing',on);$('#editBtn').textContent=on?'Sair da área':'Área do time';$('#admBox').hidden=!on;renderAll();if(on){loadPedidos();loadAprovs()};renderFin()}
+async function loadPedidos(){
+  $('#pedList').innerHTML='<p class="muted">Carregando…</p>';
+  try{const ps=await run('pedidos',PASS);
+    $('#pedList').innerHTML=ps.length?ps.map(p=>`<div class="ped"><b>${esc(p.data_jogo)}${p.horario?' às '+esc(p.horario):''} · ${esc(S.team.name)} × ${esc(p.time)}</b><span>${esc(p.responsavel)} · ${esc(p.telefone)} · ${esc(p.local)}</span>${p.obs?`<span>Recado: ${esc(p.obs)}</span>`:''}<span>Marcado em ${esc(p.registrado_em)}</span></div>`).join(''):'<p class="muted">Nenhum time marcou pelo app ainda.</p>'}
+  catch(e){$('#pedList').innerHTML=`<p class="err">${esc(msgOf(e))}</p>`}
+}
+function showDone(j){
+  const w=String(S.team.whats||'').replace(/\D/g,'');
+  $('#doneBox').innerHTML=`<p class="lbl">Confirmado</p><h2 class="d">Jogo marcado!</h2><p class="d vs">${esc(S.team.name)} × ${esc(j.opp)}</p><p><b>${esc(fmt(j.date,{weekday:'long',day:'numeric',month:'long'}))}</b>${j.time?' às '+esc(j.time):''}</p><p>${esc(j.place)}</p><p class="muted">O jogo já está na agenda ${TX.do}. Tire um print desta tela para guardar.</p><div class="acts"><button class="btn" type="button" id="seeCal">Ver na agenda</button><button class="btn ghost" type="button" id="again">Marcar outra data</button>${w.length>=10?`<a class="btn ghost" href="https://wa.me/${w.length>=12?w:'55'+w}" target="_blank" rel="noopener">Falar com ${TX.o}</a>`:''}</div>`;
+  $('#askBox').hidden=true;$('#doneBox').hidden=false;scrollTo(0,0);
+  $('#seeCal').onclick=()=>{sel=j.date;const d=pd(j.date);cur={y:d.getFullYear(),m:d.getMonth()};renderCal();renderDay();show('agenda')};
+  $('#again').onclick=()=>{$('#doneBox').hidden=true;$('#askBox').hidden=false;renderMarcar()};
+}
+$('#ask').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const v=id=>$('#'+id).value.trim();
+  const d={date:v('fDate'),time:v('fTime'),team:v('fTeam'),who:v('fWho'),phone:v('fPhone'),where:v('fWhere'),obs:v('fObs')};
+  const miss=[!d.team&&'nome do seu time',!d.who&&'seu nome',!d.phone&&'telefone',!d.date&&'data'].filter(Boolean);
+  if(miss.length){$('#askErr').textContent='Preencha: '+miss.join(', ')+'.';return}
+  if(d.phone.replace(/\D/g,'').length<10){$('#askErr').textContent='Confira o telefone: coloque o DDD.';return}
+  const btn=$('#askBtn'); btn.disabled=true; btn.textContent='Marcando…'; $('#askErr').textContent='';
+  try{const r=await run('reservar',d);S=r.dados;want='';renderAll();$('#fObs').value='';showDone(r.jogo)}
+  catch(err){$('#askErr').textContent=msgOf(err);try{S=await run('getDados');renderAll()}catch(_){}}
+  finally{btn.disabled=false;btn.textContent='Confirmar jogo'}
+});
+document.addEventListener('click',e=>{
+  const vw=e.target.closest('[data-view]'); if(vw){show(vw.dataset.view);return}
+  const ah=e.target.closest('a[href^="#"]'); if(ah&&VIEWS.includes(ah.getAttribute('href').slice(1))){e.preventDefault();if(ah.hasAttribute('data-pick')){$('#freeMonths').scrollIntoView({block:'center'});return}show(ah.getAttribute('href').slice(1));return}
+  const fm=e.target.closest('[data-fm]'); if(fm){freeMonth=fm.dataset.fm;renderMarcar();return}
+  if(e.target.closest('#resMore')){resShow+=10;renderLists();return}
+  const ic=e.target.closest('[data-ics]'); if(ic){const g=S.events.find(x=>x.id===ic.dataset.ics);if(g)saveIcs(g);return}
+  const sh=e.target.closest('[data-share]'); if(sh){const g=S.events.find(x=>x.id===sh.dataset.share);if(g)shareGame(g);return}
+  if(e.target.closest('#copyLink')){copyText(location.origin+location.pathname+'#marcar','Link copiado. Mande para o outro time!');return}
+  const ry=e.target.closest('[data-ry]'); if(ry){resYear=ry.dataset.ry;resShow=6;renderLists();return}
+  const ay=e.target.closest('[data-ay]'); if(ay){artYear=ay.dataset.ay;renderArt();return}
+  const d=e.target.closest('[data-day]'); if(d){sel=d.dataset.day;renderCal();renderDay();if(innerWidth<860)$('#dayPanel').scrollIntoView({block:'nearest'});return}
+  const w=e.target.closest('[data-want]'); if(w){want=w.dataset.want;freeMonth=want.slice(0,7);$('#doneBox').hidden=true;$('#askBox').hidden=false;renderMarcar();if(view!=='marcar')show('marcar');else if(innerWidth<860)$('#reqForm').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});return}
+  const ed=e.target.closest('[data-edit]'); if(ed&&editing){const[k,id]=ed.dataset.edit.split(':');openForm(k,id||null);return}
+  const ad=e.target.closest('[data-add]'); if(ad){const[k,p]=ad.dataset.add.split(':');openForm(k,null,p);return}
+});
+$('#editBtn').onclick=()=>{if(!S)return;if(editing){PASS='';setEditing(false)}else openPass()};
+$('#prev').onclick=()=>{cur.m--;if(cur.m<0){cur.m=11;cur.y--}renderCal()};
+$('#nextM').onclick=()=>{cur.m++;if(cur.m>11){cur.m=0;cur.y++}renderCal()};
+$('#pedRefresh').onclick=loadPedidos;
+$('#ask').addEventListener('input',()=>{$('#askErr').textContent=''});
+show(location.hash.slice(1),true);history.replaceState(null,'',location.hash&&VIEWS.includes(location.hash.slice(1))?location.hash:location.pathname+location.search);
+const start=d=>{S=d;$('#loading').hidden=true;$('#main').hidden=false;renderAll()};
+// 1) mostra na hora os dados da última visita (guardados neste aparelho)
+let salvo=null;try{salvo=JSON.parse(localStorage.getItem(TM.chave+'_dados')||'null')}catch(_){}
+if(salvo&&salvo.team)start(salvo);
+// 2) busca os dados atualizados em segundo plano e só redesenha se algo mudou
+run('getDados').then(d=>{
+  if(!S){start(d);return}
+  if(JSON.stringify(d)!==JSON.stringify(S)){S=d;renderAll();if(editing)loadPedidos()}
+}).catch(e=>{
+  if(S){toast('Sem conexão agora: mostrando os dados da última visita');return}
+  $('#loading').innerHTML=`Não foi possível carregar a agenda. ${esc(msgOf(e))}<br><br><button class="btn" type="button" onclick="location.reload()">Tentar de novo</button>`;
+});
+
+})();
