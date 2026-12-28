@@ -33,21 +33,26 @@ window.TIME = {
     social: 'Futebol e resistência também fora de campo. Aqui ficam as ações que vêm por aí e as que já fizemos.'
   },
 
-  // Cabeçalho preto com a lateral listrada da camisa, abas vermelhas e próximo jogo em fundo preto
+  // Ajustes de design só deste time
   css: `
-.top{background:var(--blk)}
-.top::before{content:"";position:absolute;inset:0 0 0 auto;width:min(46%,560px);clip-path:polygon(22% 0,100% 0,100% 100%,0 100%);
-  background:repeating-linear-gradient(98deg,var(--red) 0 54px,#0f0c0c 54px 68px,var(--red) 68px 78px,#0f0c0c 78px 84px)}
-.top .btn.ghost{background:#0f0c0c;border-color:#fff}
-.name{font-family:'Protest Revolution','Protest Strike',Impact,sans-serif;text-transform:none;letter-spacing:.01em}
-.brand .logo{filter:none;width:72px;height:72px;object-fit:contain}
+/* cabeçalho preto liso, alinhado com o conteúdo */
+.top,.tabs,footer{padding-inline:max(5vw,16px,calc((100% - 1240px)/2))}
+.top{background:var(--blk);padding-block:22px}
+.top .btn.ghost{background:var(--blk);border-color:#ffffff8c}
+.top .btn.ghost:hover{border-color:#fff}
+.brand{gap:18px}
+.brand .logo{filter:none;width:84px;height:84px;object-fit:contain}
+.name{font-size:clamp(28px,4vw,46px);letter-spacing:.01em}
+.brand small{font-size:16px;margin-top:4px;opacity:.8}
 .tabs{background:var(--red)}
-.tabs button:hover{background:#0000002e}
-.tabs button[aria-current=page]{border-color:#fff;background:#0f0c0c}
-.next{background:#0f0c0c;color:#fff;border:0;--ink:#fff;--muted:#c4b8b4;--red2:#ff4a3c;--bg:#0f0c0c}
-.hero{font-family:'Protest Revolution','Protest Strike',Impact,sans-serif;text-transform:none;font-size:clamp(38px,6vw,64px)}
+.tabs button{padding-inline:0;margin-right:28px}
+.tabs button:hover{background:none;border-color:#ffffff80}
+.tabs button[aria-current=page]{border-color:#fff}
+/* próximo jogo */
+.next{background:var(--paper);border:0}
+.nx-date:not(:has(span)){display:none}
+.next .wrap:has(.nx-date:not(:has(span))){grid-template-columns:minmax(0,1fr)}
 .t-social,.ebar{color:light-dark(#fff,#1b1300)}
-.day{border-radius:3px}
-@media(max-width:600px){.top::before{width:44%;background:repeating-linear-gradient(98deg,var(--red) 0 34px,#0f0c0c 34px 43px,var(--red) 43px 50px,#0f0c0c 50px 54px)}.brand .logo{width:54px;height:54px}.top .btn{padding:0 12px;font-size:14px}}
+@media(max-width:600px){.top{padding-block:14px}.brand{gap:12px}.brand .logo{width:58px;height:58px}.name{font-size:25px}.brand small{font-size:13px}.top .btn{padding:0 12px;font-size:14px}.tabs button{margin-right:22px}}
 `
 };
