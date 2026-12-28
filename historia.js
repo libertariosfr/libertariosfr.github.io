@@ -15,6 +15,7 @@
     const f = document.createElement('figure'), img = new Image(), c = document.createElement('figcaption');
     legenda = (legenda || '').trim(); f.className = 'hfoto';
     img.loading = 'lazy'; img.src = PASTA + arquivo; img.alt = legenda; img.onerror = () => f.remove();
+    img.onload = () => { f.style.flexGrow = (img.naturalWidth / img.naturalHeight).toFixed(3); }; // lado a lado, com a mesma altura
     c.textContent = legenda;
     if (clicavel) {
       const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Ampliar foto: ' + legenda);
